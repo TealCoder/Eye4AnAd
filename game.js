@@ -1,3 +1,12 @@
+const contentTypes=[
+ {icon:'🛠️',name:'Useful tutorial',points:50},
+ {icon:'😂',name:'Funny meme',points:10},
+ {icon:'📰',name:'Well-researched article',points:100},
+ {icon:'📷',name:'Interesting photograph',points:20},
+ {icon:'🍲',name:'Recipe without a life story',points:75},
+ {icon:'🎯',name:'Direct answer',points:150},
+ {icon:'⭐',name:'Unbiased product review',points:250}
+]
 const $=s=>document.querySelector(s), canvas=$('canvas'), c=canvas.getContext('2d'), modal=$('dialog')
 c.scale(2,2)
 const ink='#211d38', ads=[
@@ -10,6 +19,98 @@ const ink='#211d38', ads=[
 ]
 let state,x,y,scroll,rows,hop,score,taken,high=0,deep,time=0,last=0,burst,particles,aim,bonus
 try{high=Number(localStorage.eyeBest)||0}catch{}
+
+let audio, muted=false, contact, threat, tears, landed, gaze
+const muteButton=$('#mute')
+try{muted=localStorage.eyeMuted==='true'}catch{}
+function showSound(){
+ muteButton.textContent=muted?'🔇':'🔊'
+ muteButton.setAttribute('aria-pressed',String(muted))
+}
+showSound()
+function enableAudio(){
+ if(muted||!window.AudioContext)return
+ audio??=new AudioContext()
+ if(audio.state==='suspended')audio.resume()
+}
+document.addEventListener('pointerdown',enableAudio,true)
+document.addEventListener('keydown',enableAudio,true)
+function sound(from,to,length,volume=.045,delay=0){
+ if(!audio||muted)return
+ const wave=audio.createOscillator(), gain=audio.createGain(), start=audio.currentTime+delay
+ wave.type='triangle'
+ wave.frequency.setValueAtTime(from,start)
+ wave.frequency.exponentialRampToValueAtTime(to,start+length)
+ gain.gain.setValueAtTime(0,start)
+ gain.gain.linearRampToValueAtTime(volume,start+.006)
+ gain.gain.exponentialRampToValueAtTime(.0001,start+length)
+ wave.connect(gain).connect(audio.destination)
+ wave.start(start);wave.stop(start+length)
+}
+muteButton.onclick=()=>{
+ muted=!muted;showSound()
+ try{localStorage.eyeMuted=muted}catch{}
+ if(muted)audio?.suspend()
+ else{enableAudio();sound(440,880,.14)}
+}
+
+// Use the nearest point on the banner so corners can brush past the eye.
+const radius=37, tolerance=radius*2*.20
+function proximity(row){
+ const dx=Math.sign(row.x-x)*Math.max(0,Math.abs(row.x-x)-row.w/2)
+ const dy=Math.sign(row.y-y)*Math.max(0,Math.abs(row.y-y)-38)
+ const distance=Math.hypot(dx,dy)
+ return {distance,angle:Math.atan2(dy,dx),depth:radius-distance,approaching:dx*row.v<0}
+}
+function checkTraffic(){
+ const previous=contact
+ contact=threat=null
+ for(const row of rows){
+  const hit=proximity(row)
+  if(hit.depth>tolerance)return lose()
+  if(hit.depth>0&&(!contact||hit.depth>contact.depth))contact=hit
+  if(hit.approaching&&(!threat||hit.distance<threat.distance))threat=hit
+ }
+ if(contact&&!previous)sound(450,780,.085,.025)
+ if(previous&&!contact){
+  for(let side of [-1,1])tears.push({x:x+side*23,y:y+14,side,t:time})
+ }
+}
+function drawEye(b,dt){
+ tears=tears.filter(drop=>time-drop.t<.52)
+ for(const drop of tears){
+  const t=time-drop.t
+  dot(drop.x+drop.side*42*t,drop.y-scroll+165*t*t,6-9*t,'#6ae3ff',1.5)
+ }
+ const jump=hop?Math.sin((time-hop.t)*Math.PI/.165):0
+ const pressure=contact?contact.depth/tolerance:0
+ const fear=contact?1:threat?Math.max(0,1-threat.distance/180):0
+ const target=contact?.angle??(fear>.15?threat.angle:aim?Math.atan2(aim[1]-b,aim[0]-x):Math.sin(Math.floor(time*2)*47)*2+1.5)
+ gaze+=Math.atan2(Math.sin(target-gaze),Math.cos(target-gaze))*Math.min(1,dt*24)
+ box(x-34+jump*9,b+23,68-jump*18,19,10,'#211d3833',0)
+ c.save();c.translate(x,b)
+ if(contact){
+  c.rotate(contact.angle)
+  c.translate(-contact.depth/2,0)
+  c.scale(1-.20*pressure,1+.12*pressure)
+  c.rotate(-contact.angle)
+ }else{
+  const stretch=.13*jump-.16*Math.max(0,1-(time-landed)/.105)
+  c.scale(1-stretch,1+stretch)
+ }
+ dot(0,0,radius,'#ffa6af',4)
+ dot(0,-3,33,'white')
+ c.strokeStyle='#e74964';c.lineWidth=1.6
+ for(let i=0;i<Math.min(14,Math.floor(deep/3));i++){
+  c.save();c.rotate(i*2.4);c.beginPath()
+  c.moveTo(33,0);c.lineTo(28,3);c.lineTo(24,1);c.lineTo(20,4)
+  c.moveTo(28,3);c.lineTo(26,7);c.stroke();c.restore()
+ }
+ const u=11*Math.cos(gaze),v=11*Math.sin(gaze)
+ dot(u,v,21,'#33d5e7',3);dot(u,v,12+6*fear,ink)
+ dot(u-6,v-7,6,'white');dot(u+6,v+4,2,'white')
+ c.restore()
+}
 function hud(){
  high=Math.max(high,score)
  $('#points').textContent=String(score).padStart(4,'0')
@@ -17,6 +118,7 @@ function hud(){
  $('#count').textContent=taken
 }
 function reset(){
+ contact=threat=null;tears=[];landed=-1;gaze=1.5
  state='ready';x=350;y=150;scroll=score=taken=deep=0;rows=[];hop=aim=bonus=null;hud()
 }
 function panel(label,title,copy,button){
@@ -33,33 +135,50 @@ modal.oncancel=e=>e.preventDefault()
 $('#again').onclick=()=>{modal.close();if(state==='paused')state='playing';else reset()}
 function lose(ad,buried=false){
  try{localStorage.eyeBest=high}catch{}
- if(ad){state='over';panel('SPONSORED • SCORE '+score,ad[2]+' '+ad[0],ad[4],'Escape & retry');return}
- state='burst';burst=time
+ if(ad){sound(350,80,.36);state='over';panel('SPONSORED • SCORE '+score,ad[2]+' '+ad[0],ad[4],'Escape & retry');return}
+ state='burst';burst=time;hop=null
+ sound(600,45,.19,.13);sound(220,55,.26,.09,.065)
  particles=Array.from({length:38},(_,i)=>({vx:Math.random()*540-270,vy:Math.random()*560-390,r:3+Math.random()*11,color:['white','#ff3860','#df1747','#56dce9'][i%4]}))
  setTimeout(()=>{state='over';panel('SCORE '+score+'   /   BEST '+high,buried?'Lost in the feed.':'Eye popped! ',taken+' pieces of content consumed.','Play again')},720)
 }
-function move(dx,dy){
+function destination(dx,dy){
  if(hop||!['ready','playing'].includes(state))return
  let X=x+100*dx,Y=y+100*dy
  if(X<0||X>700||Y-scroll<30||Y-scroll>770)return
- state='playing';hop={X,Y,x,y,t:time}
+ return {X,Y,x,y,t:time}
+}
+function move(dx,dy){
+ const next=destination(dx,dy)
+ if(next){state='playing';hop=next;sound(230,520,.115)}
 }
 function pointer(e){
  let r=canvas.getBoundingClientRect()
  return [(e.clientX-r.left-3)*700/(r.width-6),(e.clientY-r.top-3)*800/(r.height-6)]
 }
 function direction([a,b]){
+ if(state==='ready'&&a>=410&&a<=631&&b>=125&&b<=175)return [0,1]
  let angle=Math.round(Math.atan2(b+scroll-y,a-x)*4/Math.PI)*Math.PI/4
  return [Math.round(Math.cos(angle)),Math.round(Math.sin(angle))]
 }
-canvas.onpointermove=e=>aim=pointer(e)
+function clickedAd([a,b]){
+ return rows.find(row=>Math.abs(row.y-scroll-b)<39&&Math.abs(row.x-a)<row.w/2)
+}
+function preview(){
+ if(!aim||clickedAd(aim))return
+ const next=destination(...direction(aim))
+ if(!next)return
+ const left=next.X-46,top=next.Y-scroll-46
+ box(left,top,92,92,14,'#ffef6138',7)
+ c.strokeStyle='#ffef61';c.lineWidth=4;c.stroke()
+}
+canvas.onpointermove=e=>{if(e.pointerType!=='touch')aim=pointer(e)}
 canvas.onpointerleave=()=>aim=null
 canvas.onpointerdown=e=>{
  if(!['ready','playing'].includes(state))return
- let [a,b]=aim=pointer(e)
- for(let row of rows)if(row.ad&&Math.abs(row.y-scroll-b)<39&&Math.abs(row.x-a)<row.w/2)return lose(row.ad)
- if(state==='ready'&&a>=410&&a<=631&&b>=125&&b<=175)return move(0,1)
- move(...direction(aim))
+ const pos=pointer(e)
+ const hit=clickedAd(pos)
+ if(hit)return lose(hit.ad)
+ move(...direction(pos))
 }
 document.onkeydown=e=>{
  if(e.key==='Escape'||e.key==='p')return pauseGame()
@@ -80,12 +199,13 @@ function drawRow(row){
  if(ad){
  for(let i=50;i<700;i+=100)label(v>0?'››':'‹‹',i,b,29,'#a7caca')
  if(row.paperX!==null){
- c.save();c.translate(row.paperX,b+4*Math.sin(time*4));c.rotate(-.12)
- dot(0,0,39,'#ffe26b')
- box(-22,-26,48,58,5,ink);box(-25,-30,48,58,5,'white')
- box(-17,-21,32,15,2,'#ff6980',0)
- for(let j=0;j<3;j++)box(-17,j*8,30-j*4,4,2,ink,0)
- label('✦',32,-24,25);c.restore()
+ const item=row.item
+ c.save();c.translate(row.paperX,b+3*Math.sin(time*4))
+ box(-34,-40,68,80,13,item.points>=100?'#ffe26b':'white')
+ label(item.icon,0,-11,40)
+ box(-34,12,68,29,9,ink,0)
+ label('+'+item.points,0,27,22,'white')
+ c.restore()
  }
  let l=a-w/2
  box(l+3,b-35,w,76,10,ink)
@@ -103,23 +223,28 @@ function frame(now){
  rows=rows.filter(r=>r.y>scroll-100)
  for(let n=rows.length?rows.at(-1).n+1:0;n*100<scroll+900;n++){
  const paperX=n%3===2?[350,550,150,450][Math.floor(n/3)%4]:null
+ // Eight forward hops from the starting row, easing back to full speed.
+ const ease=Math.min(1,Math.max(0,(9-n)/4))
+ const item=contentTypes[Math.floor(n/3)%contentTypes.length]
  const startX=[140,80,625,530,180,60,460,130][n]??Math.random()*700
- rows.push({n,y:n*100+50,x:startX,paperX,ad:ads[n%ads.length],
- w:220+n%3*55,v:(n%2?1:-1)*(95+n*37%110+Math.min(70,n))})
+ rows.push({n,y:n*100+50,x:startX,item,paperX,ad:ads[n%ads.length],
+ w:220+n%3*55-20*ease,v:(1-.20*ease)*(n%2?1:-1)*(95+n*37%110+Math.min(70,n))})
  }
  if(hop){
  let f=Math.min(1,(time-hop.t)/.165)
  x=hop.x+(hop.X-hop.x)*f;y=hop.y+(hop.Y-hop.y)*f
- if(f===1){hop=null;let d=(y-150)/100;if(d>deep){deep=d;score+=10;hud()}}
+ if(f===1){landed=time;hop=null;let d=(y-150)/100;if(d>deep){deep=d;score+=10;hud()}}
  }
  for(let r of rows){
  if(r.ad&&state==='playing'){
  r.x+=dt*r.v
  if(r.x>700+r.w/2)r.x=-r.w/2
  if(r.x< -r.w/2)r.x=700+r.w/2
- if(Math.abs(r.x-x)<r.w/2+22&&Math.abs(r.y-y)<63)lose()
  }
- if(state==='playing'&&!hop&&r.paperX===x&&r.y===y){r.paperX=null;taken++;score+=50;bonus={x,y,t:time};hud()}
+ }
+ if(state==='playing')checkTraffic()
+ for(let r of rows){
+ if(state==='playing'&&!hop&&r.paperX===x&&r.y===y){sound(660,880,.12);sound(990,1320,.18,.04,.075);r.paperX=null;taken++;score+=r.item.points;bonus={x,y,t:time,item:r.item};hud()}
  }
  if(state==='playing'&&y-scroll<24)lose(null,true)
  box(0,0,700,800,0,'#e4f6ee',0)
@@ -132,19 +257,30 @@ function frame(now){
  for(let i=100;i<700;i+=100)for(let j=10;j<100;j+=16)c.fillRect(i,top+j,2,5)
  drawRow(r)
  }
+ preview()
  let b=y-scroll
  if(state==='burst'||state==='over'){
- if(state==='burst'){let t=time-burst;for(let p of particles)dot(x+t*p.vx,b+t*p.vy+550*t*t,p.r,p.color,2)}
+ if(state==='burst'){
+  const t=time-burst
+  if(t<.15)dot(x,b,37+350*t,'#ff567633',5)
+  for(const p of particles){
+   const px=x+t*p.vx,py=b+t*p.vy+550*t*t
+   dot(px,py,p.r*(1-t*.7),p.color,2)
+  }
+  c.save();c.translate(x+145*t,b-310*t+800*t*t);c.rotate(t*12)
+  dot(0,0,20,'#33d5e7',3);dot(0,0,13,ink);dot(-6,-6,5,'white');c.restore()
+ }
  }else{
- let h=hop?Math.sin((time-hop.t)*Math.PI/.165)*24:0
- box(x-34,b+23,68,19,10,'#211d3833',0)
- b-=h
- let angle=aim?Math.atan2(aim[1]-b,aim[0]-x):Math.sin(Math.floor(time*2)*47)*2+1.5
- dot(x,b,37,'#ffa6af',4);dot(x,b-4,33,'white')
- let u=x+12*Math.cos(angle),v=b+12*Math.sin(angle)
- dot(u,v,21,'#33d5e7',3);dot(u,v,13,ink);dot(u-6,v-7,6,'white');dot(u+6,v+4,2,'white')
+ drawEye(b,state==='paused'?0:dt)
  if(state==='ready'){box(410,125,221,50,24,'#ffdf52');label('Tap to hop ↓',520,151,25)}
- if(bonus&&time-bonus.t<.6)label('+50',bonus.x,bonus.y-scroll-42-(time-bonus.t)*65,30)
+ if(bonus&&time-bonus.t<.85){
+ const text=bonus.item.name+' +'+bonus.item.points
+ const width=text.length*12+26
+ const cx=Math.max(width/2+5,Math.min(695-width/2,bonus.x))
+ const cy=Math.max(22,bonus.y-scroll-65-(time-bonus.t)*55)
+ box(cx-width/2,cy-17,width,34,10,ink,0)
+ label(text,cx,cy,20,'white')
+ }
  }
  requestAnimationFrame(frame)
 }
