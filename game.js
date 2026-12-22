@@ -58,7 +58,7 @@ muteButton.onclick=()=>{
 const radius=37, tolerance=radius*2*.20
 function proximity(row){
  const dx=Math.sign(row.x-x)*Math.max(0,Math.abs(row.x-x)-row.w/2)
- const dy=Math.sign(row.y-y)*Math.max(0,Math.abs(row.y-y)-38)
+ const dy=Math.sign(row.y-y)*Math.max(0,Math.abs(row.y-y)-38*(row.scale??1))
  const distance=Math.hypot(dx,dy)
  return {distance,angle:Math.atan2(dy,dx),depth:radius-distance,approaching:dx*row.v<0}
 }
@@ -66,6 +66,7 @@ function checkTraffic(){
  const previous=contact
  contact=threat=null
  for(const row of rows){
+  if(row.scale===0)continue
   const hit=proximity(row)
   if(hit.depth>tolerance)return lose()
   if(hit.depth>0&&(!contact||hit.depth>contact.depth))contact=hit
@@ -117,7 +118,9 @@ function hud(){
  $('#best').textContent=String(high).padStart(4,'0')
  $('#count').textContent=taken
 }
+let shift, nextShift
 function reset(){
+ shift=null;nextShift=8
  contact=threat=null;tears=[];landed=-1;gaze=1.5
  state='ready';x=350;y=150;scroll=score=taken=deep=0;rows=[];hop=aim=bonus=null;hud()
 }
@@ -161,7 +164,7 @@ function direction([a,b]){
  return [Math.round(Math.cos(angle)),Math.round(Math.sin(angle))]
 }
 function clickedAd([a,b]){
- return rows.find(row=>Math.abs(row.y-scroll-b)<39&&Math.abs(row.x-a)<row.w/2)
+ return rows.find(row=>Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
 }
 function preview(){
  if(!aim||clickedAd(aim))return
@@ -216,20 +219,54 @@ function drawRow(row){
  box(l+w-31,b-38,30,20,5,ink,0);label('AD',l+w-16,b-27,12,'white')
  }
 }
+// Insert a banner at a grid boundary. The feed moves, but the eye and
+// its intended landing tile stay put, even during a hop.
+function updateShift(){
+ if(!shift&&deep>=nextShift&&y-scroll<500){
+  const seam=Math.floor(y/100)*100+300
+  shift={seam,start:time}
+  nextShift=deep+10
+  sound(520,390,.16);sound(520,390,.16,.04,.21)
+ }
+ if(!shift)return
+ const {seam,start}=shift
+ const progress=Math.min(1,(time-start-1.6)/.26)
+ if(progress<=0)return
+ if(!shift.banner){
+  shift.banner={paperX:null,x:350,y:seam,w:300,v:135,ad:ads[(deep+1)%ads.length],scale:0}
+  rows.splice(rows.findIndex(r=>r.y>seam),0,shift.banner)
+  sound(125,55,.24,.09)
+ }
+ const scale=progress*(2-progress)
+ shift.banner.scale=scale
+ shift.banner.y=seam+50*scale
+ rows.slice(rows.indexOf(shift.banner)+1).forEach((r,i)=>r.y=seam+50+i*100+100*scale)
+ if(progress===1)shift=null
+}
+function drawWarning(){
+ if(!shift||shift.banner)return
+ const line=shift.seam-scroll
+ const remaining=Math.ceil((1.6-time+shift.start)*10)/10
+ box(0,line-5,700,10,0,ink,0)
+ for(let i=0;i<700;i+=28)box(i,line-3,15,6,0,'#ffcf39',0)
+ box(188,line-19,324,38,9,'#ffcf39')
+ label('↓  AD LOADING  ·  '+remaining.toFixed(1)+'s  ↓',350,line,21)
+}
 function frame(now){
  let dt=Math.min(.04,(now-last)/1000);last=now
  if(state!=='paused')time+=dt
  if(state==='playing')scroll+=dt*(36+Math.min(62,deep*1.3)+Math.max(0,y-scroll-360)*2)
  rows=rows.filter(r=>r.y>scroll-100)
- for(let n=rows.length?rows.at(-1).n+1:0;n*100<scroll+900;n++){
+ for(let n=rows.length?rows.at(-1).n+1:0;(rows.at(-1)?.y??-50)<scroll+850;n++){
  const paperX=n%3===2?[350,550,150,450][Math.floor(n/3)%4]:null
  // Eight forward hops from the starting row, easing back to full speed.
  const ease=Math.min(1,Math.max(0,(9-n)/4))
  const item=contentTypes[Math.floor(n/3)%contentTypes.length]
  const startX=[140,80,625,530,180,60,460,130][n]??Math.random()*700
- rows.push({n,y:n*100+50,x:startX,item,paperX,ad:ads[n%ads.length],
- w:220+n%3*55-20*ease,v:(1-.20*ease)*(n%2?1:-1)*(95+n*37%110+Math.min(70,n))})
+ rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,item,paperX,ad:ads[n%ads.length],
+ w:220+n%3*55-20*ease,v:(1-.20*ease)*(n!==1&&n%2?1:-1)*(95+n*37%110+Math.min(70,n))})
  }
+ if(state==='playing')updateShift()
  if(hop){
  let f=Math.min(1,(time-hop.t)/.165)
  x=hop.x+(hop.X-hop.x)*f;y=hop.y+(hop.Y-hop.y)*f
@@ -249,6 +286,10 @@ function frame(now){
  if(state==='playing'&&y-scroll<24)lose(null,true)
  box(0,0,700,800,0,'#e4f6ee',0)
  for(let r of rows){
+ c.save()
+ if(r.scale!==undefined){
+  c.translate(0,r.y-scroll);c.scale(1,r.scale);c.translate(0,scroll-r.y)
+ }
  let top=r.y-scroll-50
  if(r.ad)box(0,top,700,100,0,'#cce6e6',0)
 
@@ -256,7 +297,9 @@ function frame(now){
  for(let i=0;i<700;i+=20)c.fillRect(i,top,10,2)
  for(let i=100;i<700;i+=100)for(let j=10;j<100;j+=16)c.fillRect(i,top+j,2,5)
  drawRow(r)
+ c.restore()
  }
+ drawWarning()
  preview()
  let b=y-scroll
  if(state==='burst'||state==='over'){
