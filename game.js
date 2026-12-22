@@ -66,8 +66,16 @@ function checkTraffic(){
  const previous=contact
  contact=threat=null
  for(const row of [...rows,...flights]){
-  if(row.phase==="away"||row.scale===0)continue
+  if(hiddenAd(row)||row.scale===0)continue
   const hit=proximity(row)
+  if(hit.depth>0&&active.has('block')){
+   if(row.lane){
+    row.lane.phase='spent';reenter(row.lane)
+    flights=flights.filter(f=>f!==row)
+   }else row.destroyed=true
+   sound(260,50,.16)
+   continue
+  }
   if(hit.depth>tolerance)return lose()
   if(hit.depth>0&&(!contact||hit.depth>contact.depth))contact=hit
   if(hit.approaching&&(!threat||hit.distance<threat.distance))threat=hit
@@ -130,7 +138,7 @@ const campaigns=[
 ]
 let lastItem,targets,flights
 function targetPlayer(row){
- if(!row.target)return
+ if(!row.target||active.has('private')||hiddenAd(row))return
  if(!row.phase){
   if(Math.abs(row.y-y)>310||row.x<55||row.x>645)return
   const campaign=campaigns[contentTypes.indexOf(lastItem)]
@@ -171,7 +179,62 @@ function advanceFlights(dt){
  })
 }
 let shift, nextShift
+const powers=[
+ {id:'block',icon:'🛡️',name:'Ad blocker',label:'BLOCK',seconds:5},
+ {id:'private',icon:'🕵️',name:'Incognito',label:'HIDE',seconds:8},
+ {id:'slow',icon:'📶',name:'Bad Wi-Fi',label:'SLOW',seconds:6},
+ {id:'read',icon:'📖',name:'Reader mode',label:'READ',seconds:6},
+ {id:'premium',icon:'💳',name:'Premium',label:'FREE',seconds:10}
+]
+let active,upsell
+function pickupFor(n){
+ if(!n||n%6!==0)return null
+ const index=n/6-1
+ return {x:[350,250,450,150,550][index%5],power:powers[index%5]}
+}
+function hiddenAd(row){
+ return row.phase==='away'||row.destroyed||active.has('premium')||
+  (active.has('read')&&row.n%3===2)
+}
+function reenter(row){
+ row.x=row.v>0?-row.w/2:700+row.w/2
+}
+function activate(power){
+ active.set(power.id,time+power.seconds)
+ sound(520,1040,.22);sound(780,1560,.22,.06,.1)
+ if(['private','read','premium'].includes(power.id)){
+  for(const f of flights){f.lane.phase='spent';reenter(f.lane)}
+  flights=[]
+  for(const row of rows)if(row.phase==='aim'){
+   row.ad=row.originalAd;row.v=row.cruise;row.phase=null
+  }
+ }
+}
+function updatePowers(){
+ for(const [id,end] of active){
+  if(time<end)continue
+  // Return suppressed ads from the edge instead of spawning on the eye.
+  if(id==='premium'||id==='read'){
+   for(const row of rows)if(id==='premium'||row.n%3===2)reenter(row)
+  }
+  if(id==='premium')upsell=time+3
+  active.delete(id)
+ }
+ if(!hop)for(const row of rows){
+  if(row.pickup?.x===x&&row.y===y){
+   activate(row.pickup.power)
+   row.pickup=null
+  }
+ }
+}
+function powerStatus(){
+ if(state==="burst"||state==="over")return
+ const labels=powers.filter(p=>active.has(p.id)).map(p=>p.icon+' '+p.name+' '+Math.ceil(active.get(p.id)-time)+'s')
+ if(time<upsell)labels.push('Premium Plus™ · Still hate ads?')
+ $('#effects').textContent=labels.join('  ·  ')||'⚡ Hop onto a green badge for a power-up'
+}
 function reset(){
+ active=new Map();upsell=0
  shift=null;nextShift=8;lastItem=null;targets=0;flights=[]
  contact=threat=null;tears=[];landed=-1;gaze=1.5
  state='ready';x=350;y=150;scroll=score=taken=deep=0;rows=[];hop=aim=bonus=null;hud()
@@ -180,9 +243,9 @@ function panel(label,title,copy,button){
  $('small').textContent=label;$('h2').textContent=title;$('p').textContent=copy;$('#again').textContent=button;modal.showModal()
 }
 function pauseGame(){
- if(state==='ready')return panel('HOW TO PLAY','Keep scrolling.','Tap in any direction to hop one tile. Collect papers and avoid ads. Use arrows or QWE / ASD / ZXC on keyboard.','Got it')
+ if(state==='ready')return panel('HOW TO PLAY','Keep scrolling.','Hop onto green badges for power-ups. Tap in any direction to hop one tile. Collect papers and avoid ads. Use arrows or QWE / ASD / ZXC on keyboard.','Got it')
  if(state!=='playing')return
- state='paused';panel('FEED PAUSED','Rest your eyes.','Hop down to keep up. Use arrows or QWE / ASD / ZXC for diagonal play.','Resume')
+ state='paused';panel('FEED PAUSED','Rest your eyes.','Green badges activate on landing. Block smashes ads on contact. Hide stops targeting. Slow cuts ad speed by 60%. Read clears article lanes. Free removes all ads. Direct ad clicks still end your run.','Resume')
 }
 $('#pause').onclick=pauseGame
 document.onvisibilitychange=()=>{if(document.hidden)pauseGame()}
@@ -216,7 +279,7 @@ function direction([a,b]){
  return [Math.round(Math.cos(angle)),Math.round(Math.sin(angle))]
 }
 function clickedAd([a,b]){
- return [...flights,...rows].find(row=>row.phase!=="away"&&Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
+ return [...flights,...rows].find(row=>!hiddenAd(row)&&Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
 }
 function preview(){
  if(!aim||clickedAd(aim))return
@@ -262,7 +325,13 @@ function drawRow(row){
  label('+'+item.points,0,27,22,'white')
  c.restore()
  }
- if(row.phase!=='away')drawBanner(row)
+ if(row.pickup){
+  const {x:px,power}=row.pickup
+  box(px-39,b-41,78,82,17,'#60ffb6',4)
+  label(power.icon,px,b-10,39)
+  label(power.label,px,b+24,16)
+ }
+ if(!hiddenAd(row))drawBanner(row)
  }
 }
 function drawBanner(row){
@@ -290,7 +359,7 @@ function drawBanner(row){
 // Insert a banner at a grid boundary. The feed moves, but the eye and
 // its intended landing tile stay put, even during a hop.
 function updateShift(){
- if(!shift&&deep>=nextShift&&y-scroll<500){
+ if(!shift&&!active.has('premium')&&deep>=nextShift&&y-scroll<500){
   const seam=Math.floor(y/100)*100+300
   shift={seam,start:time}
   nextShift=deep+10
@@ -331,7 +400,7 @@ function frame(now){
  const ease=Math.min(1,Math.max(0,(9-n)/4))
  const item=contentTypes[Math.floor(n/3)%contentTypes.length]
  const startX=[140,80,625,530,180,60,460,130][n]??Math.random()*700
- rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,target:n>=14&&(n-14)%6===0,item,paperX,ad:ads[n%ads.length],
+ rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,pickup:pickupFor(n),target:n>=14&&(n-14)%6===0,item,paperX,ad:ads[n%ads.length],
  w:220+n%3*55-20*ease,v:(1-.20*ease)*(n===2||(n!==1&&n%2)?1:-1)*(95+n*37%110+Math.min(70,n))})
  }
  if(state==='playing')updateShift()
@@ -340,11 +409,13 @@ function frame(now){
  x=hop.x+(hop.X-hop.x)*f;y=hop.y+(hop.Y-hop.y)*f
  if(f===1){landed=time;hop=null;let d=(y-150)/100;if(d>deep){deep=d;score+=10;hud()}}
  }
+ if(state==='playing')updatePowers()
+ const trafficDt=active.has('slow')?dt*.4:dt
  for(let r of rows){
  if(r.ad&&state==='playing'){
  targetPlayer(r)
  if(r.phase==='away')continue
- r.x+=dt*r.v
+ r.x+=trafficDt*r.v
  if(r.phase==='spent'){
   if(r.v>0&&r.x>=700-r.w/2||r.v<0&&r.x<=r.w/2)r.v*=-1
   continue
@@ -353,7 +424,7 @@ function frame(now){
  if(r.x< -r.w/2)r.x=700+r.w/2
  }
  }
- if(state==='playing'){advanceFlights(dt);checkTraffic()}
+ if(state==='playing'){advanceFlights(trafficDt);checkTraffic()}
  for(let r of rows){
  if(state==='playing'&&!hop&&r.paperX===x&&r.y===y){sound(660,880,.12);sound(990,1320,.18,.04,.075);lastItem=r.item;r.paperX=null;taken++;score+=r.item.points;bonus={x,y,t:time,item:r.item};hud()}
  }
@@ -365,7 +436,7 @@ function frame(now){
   c.translate(0,r.y-scroll);c.scale(1,r.scale);c.translate(0,scroll-r.y)
  }
  let top=r.y-scroll-50
- if(r.ad)box(0,top,700,100,0,'#cce6e6',0)
+ if(!hiddenAd(r))box(0,top,700,100,0,'#cce6e6',0)
 
  c.fillStyle='#95bfbe'
  for(let i=0;i<700;i+=20)c.fillRect(i,top,10,2)
@@ -389,6 +460,7 @@ function frame(now){
   dot(0,0,20,'#33d5e7',3);dot(0,0,13,ink);dot(-6,-6,5,'white');c.restore()
  }
  }else{
+ if(active.has('block'))dot(x,b,46,'#60ffb666',3)
  drawEye(b,state==='paused'?0:dt)
  if(state==='ready'){box(410,125,221,50,24,'#ffdf52');label('Tap to hop ↓',520,151,25)}
  if(bonus&&time-bonus.t<.85){
@@ -400,6 +472,7 @@ function frame(now){
  label(text,cx,cy,20,'white')
  }
  }
+ powerStatus()
  requestAnimationFrame(frame)
 }
 reset();requestAnimationFrame(frame)
