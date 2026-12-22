@@ -118,3 +118,61 @@ game('Grazing produces tears, deeper contact pops the eye',()=>{
  checkTraffic()
  assert.equal(state,'burst')
 })
+game('Sponsored cards start after the opening and preserve the real article',()=>{
+ assert(rows.every(r=>!r.sponsor))
+ scroll=500
+ frame(20)
+ const r=rows.find(r=>r.n===11)
+ assert(r.sponsor)
+ assert(Math.abs(r.paperX-r.sponsor.x)>=200)
+ assert.equal(r.item,contentTypes[3])
+ assert(!sponsorFor(14,350))
+ assert(sponsorFor(20,150))
+})
+game('A banner covering a decoy takes click priority',()=>{
+ const r=rows[2]
+ r.sponsor=sponsorFor(11,r.paperX)
+ const pos=[r.sponsor.x,cardY(r)]
+ r.x=pos[0]
+ assert.equal(clickedAd(pos),r)
+ r.x=-200
+ assert.equal(clickedAd(pos),r.sponsor)
+ assert(!clickedAd([r.paperX,pos[1]]))
+})
+game('Hopping onto a sponsored card ends the run without a content reward',()=>{
+ const r=rows[2]
+ r.sponsor=sponsorFor(11,r.paperX)
+ r.x=-160
+ x=r.sponsor.x;y=r.y
+ state='playing'
+ frame(16)
+ assert.equal(state,'over')
+ assert.equal(taken,0)
+ assert.equal(score,0)
+ assert.equal(lastItem,null)
+ assert.match($('p').textContent,/paid placement/)
+})
+game('Blocker protects sponsored landings but leaves direct clicks dangerous',()=>{
+ const r=rows[2]
+ r.x=-200
+ r.sponsor=sponsorFor(11,r.paperX)
+ x=r.sponsor.x;y=r.y
+ activate(powers[0])
+ assert.equal(clickedAd([x,y]),r.sponsor)
+ resolveSponsor(r)
+ assert.equal(r.sponsor,null)
+ assert.equal(r.paperX,350)
+})
+game('Reader and Premium suppress decoys without a trap on expiry',()=>{
+ for(const power of [powers[3],powers[4]]){
+  const r=rows[2]
+  r.sponsor=sponsorFor(11,r.paperX)
+  x=r.sponsor.x;y=r.y
+  activate(power)
+  assert(!clickedAd([x,y]))
+  resolveSponsor(r)
+  time+=11
+  updatePowers()
+  assert(!visibleSponsor(r))
+ }
+})

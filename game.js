@@ -243,9 +243,9 @@ function panel(label,title,copy,button){
  $('small').textContent=label;$('h2').textContent=title;$('p').textContent=copy;$('#again').textContent=button;modal.showModal()
 }
 function pauseGame(){
- if(state==='ready')return panel('HOW TO PLAY','Keep scrolling.','Hop onto green badges for power-ups. Tap in any direction to hop one tile. Collect papers and avoid ads. Use arrows or QWE / ASD / ZXC on keyboard.','Got it')
+ if(state==='ready')return panel('HOW TO PLAY','Keep scrolling.','Hop onto green badges for power-ups. Avoid cards marked AD, even when they promise points. Collect papers and avoid ads. Use arrows or QWE / ASD / ZXC on keyboard.','Got it')
  if(state!=='playing')return
- state='paused';panel('FEED PAUSED','Rest your eyes.','Green badges activate on landing. Block smashes ads on contact. Hide stops targeting. Slow cuts ad speed by 60%. Read clears article lanes. Free removes all ads. Direct ad clicks still end your run.','Resume')
+ state='paused';panel('FEED PAUSED','Rest your eyes.','Green badges activate on landing. Block smashes ads on contact. Hide stops targeting. Slow cuts ad speed by 60%. Read clears article lanes. Free removes all ads. Cards marked AD are traps. Block protects landings. Direct ad clicks still end your run.','Resume')
 }
 $('#pause').onclick=pauseGame
 document.onvisibilitychange=()=>{if(document.hidden)pauseGame()}
@@ -278,8 +278,33 @@ function direction([a,b]){
  let angle=Math.round(Math.atan2(b+scroll-y,a-x)*4/Math.PI)*Math.PI/4
  return [Math.round(Math.cos(angle)),Math.round(Math.sin(angle))]
 }
+// A paid placement shares an article lane but never replaces the real reward.
+function sponsorFor(n,paperX){
+ if(n<11||(n-11)%9!==0)return null
+ const slots=[50,150,250,350,450,550,650].filter(px=>Math.abs(px-paperX)>=200)
+ const item=contentTypes[2+Math.floor(Math.random()*5)]
+ const [name,copy]=campaigns[contentTypes.indexOf(item)]
+ return {x:slots[Math.floor(Math.random()*slots.length)],item,
+  ad:[name,'SPONSORED',item.icon,null,'That “+'+item.points+'” was a paid placement. '+copy]}
+}
+function visibleSponsor(row){
+ return row.sponsor&&!active.has('read')&&!active.has('premium')
+}
+function resolveSponsor(row){
+ if(row.sponsor?.x!==x||row.y!==y)return
+ if(!visibleSponsor(row)){row.sponsor=null;return}
+ if(active.has('block')){
+  row.sponsor=null
+  sound(260,50,.16)
+ }else lose(row.sponsor.ad)
+}
+function cardY(row){
+ return row.y-scroll+3*Math.sin(time*4)
+}
 function clickedAd([a,b]){
- return [...flights,...rows].find(row=>!hiddenAd(row)&&Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
+ const banner=[...flights,...rows].find(row=>!hiddenAd(row)&&Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
+ if(banner)return banner
+ return rows.find(row=>visibleSponsor(row)&&Math.abs(a-row.sponsor.x)<=34&&Math.abs(b-cardY(row))<=40)?.sponsor
 }
 function preview(){
  if(!aim||clickedAd(aim))return
@@ -312,19 +337,24 @@ function dot(a,b,r,color,line=0){box(a-r,b-r,r*2,r*2,r,color,line)}
 function label(s,a,b,size,color=ink){
  c.font='900 '+size+'px Arial';c.textAlign='center';c.textBaseline='middle';c.fillStyle=color;c.fillText(s,a,b)
 }
-function drawRow(row){
- let {x:a,y:b,w,ad,v}=row;b-=scroll
- if(ad){
- for(let i=50;i<700;i+=100)label(v>0?'››':'‹‹',i,b,29,'#a7caca')
- if(row.paperX!==null){
- const item=row.item
- c.save();c.translate(row.paperX,b+3*Math.sin(time*4))
+function drawCard(row,px,item,paid=false){
+ c.save();c.translate(px,cardY(row))
  box(-34,-40,68,80,13,item.points>=100?'#ffe26b':'white')
  label(item.icon,0,-11,40)
  box(-34,12,68,29,9,ink,0)
  label('+'+item.points,0,27,22,'white')
- c.restore()
+ if(paid){
+  box(0,-40,34,22,5,ink,0)
+  label('AD',17,-29,16,'white')
  }
+ c.restore()
+}
+function drawRow(row){
+ let {x:a,y:b,w,ad,v}=row;b-=scroll
+ if(ad){
+ for(let i=50;i<700;i+=100)label(v>0?'››':'‹‹',i,b,29,'#a7caca')
+ if(row.paperX!==null)drawCard(row,row.paperX,row.item)
+ if(visibleSponsor(row))drawCard(row,row.sponsor.x,row.sponsor.item,true)
  if(row.pickup){
   const {x:px,power}=row.pickup
   box(px-39,b-41,78,82,17,'#60ffb6',4)
@@ -400,7 +430,7 @@ function frame(now){
  const ease=Math.min(1,Math.max(0,(9-n)/4))
  const item=contentTypes[Math.floor(n/3)%contentTypes.length]
  const startX=[140,80,625,530,180,60,460,130][n]??Math.random()*700
- rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,pickup:pickupFor(n),target:n>=14&&(n-14)%6===0,item,paperX,ad:ads[n%ads.length],
+ rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,sponsor:sponsorFor(n,paperX),pickup:pickupFor(n),target:n>=14&&(n-14)%6===0,item,paperX,ad:ads[n%ads.length],
  w:220+n%3*55-20*ease,v:(1-.20*ease)*(n===2||(n!==1&&n%2)?1:-1)*(95+n*37%110+Math.min(70,n))})
  }
  if(state==='playing')updateShift()
@@ -426,6 +456,7 @@ function frame(now){
  }
  if(state==='playing'){advanceFlights(trafficDt);checkTraffic()}
  for(let r of rows){
+ if(state==='playing'&&!hop)resolveSponsor(r)
  if(state==='playing'&&!hop&&r.paperX===x&&r.y===y){sound(660,880,.12);sound(990,1320,.18,.04,.075);lastItem=r.item;r.paperX=null;taken++;score+=r.item.points;bonus={x,y,t:time,item:r.item};hud()}
  }
  if(state==='playing'&&y-scroll<24)lose(null,true)
