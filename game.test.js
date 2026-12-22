@@ -176,3 +176,46 @@ game('Reader and Premium suppress decoys without a trap on expiry',()=>{
   assert(!visibleSponsor(r))
  }
 })
+
+game('One soft sample per landing, louder pop on death, mute suppresses both',()=>{
+ const samples=[]
+ audio={
+  sampleRate:48000,
+  createBuffer(ch,length){
+   const data=new Float32Array(length)
+   return {getChannelData:()=>data}
+  },
+  createBufferSource(){
+   return {playbackRate:{},connect(){},start(){samples.push(this.buffer.getChannelData(0))}}
+  }
+ }
+ sound=()=>{}
+ move(0,1)
+ for(let i=1;i<=12;i++)frame(i*16)
+ assert.equal(samples.length,1)
+ lose()
+ assert.equal(samples.length,2)
+ const peak=data=>data.reduce((max,s)=>Math.max(max,Math.abs(s)),0)
+ assert(peak(samples[0])>0)
+ assert(peak(samples[1])>peak(samples[0]))
+ assert(peak(samples[1])<1)
+ muted=true
+ wetSound();wetSound(true)
+ assert.equal(samples.length,2)
+})
+game('Targeting pings once per acquisition and lock sounds at launch',()=>{
+ const tones=[]
+ sound=(...args)=>tones.push(args)
+ const row=rows[4]
+ row.target=true
+ targetPlayer(row)
+ targetPlayer(row)
+ assert.equal(tones.length,3)
+ assert(tones[0][0]<tones[1][0]&&tones[1][0]<tones[2][0])
+ time+=1.06
+ targetPlayer(row)
+ targetPlayer(row)
+ assert.equal(flights.length,1)
+ assert.equal(tones.length,6)
+ assert.equal(tones[3][0],tones[4][0])
+})

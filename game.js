@@ -47,6 +47,54 @@ function sound(from,to,length,volume=.045,delay=0){
  wave.connect(gain).connect(audio.destination)
  wave.start(start);wave.stop(start+length)
 }
+// Mix a soft impact, filtered spray and tiny rising bubbles into one sample.
+const wetSamples=new Map()
+function wetSound(pop=false){
+ if(!audio||muted)return
+ if(!wetSamples.has(pop)){
+  const rate=audio.sampleRate
+  const buffer=audio.createBuffer(1,Math.ceil(rate*(pop?.42:.135)),rate)
+  const data=buffer.getChannelData(0)
+  let low=0,phase=0
+  const tau=2*Math.PI
+  for(let i=0;i<data.length;i++){
+   const t=i/rate
+   const decay=Math.exp(-t/(pop?.068:.028))
+   const attack=Math.min(1,t/(pop?.001:.003))
+   low+=(Math.random()*2-1-low)*(pop?.36:.21)
+   phase+=tau*(85+(pop?760:240)*Math.exp(-t/(pop?.015:.009)))/rate
+   data[i]=attack*decay*((pop?.23:.06)*Math.sin(phase)+(pop?.34:.12)*low)
+  }
+  const bubbles=pop?[.012,.028,.05,.074,.11,.16,.22]:[.009,.024,.042]
+  bubbles.forEach((delay,j)=>{
+   const hz=[480,880,620,360,1040,530,740][j]
+   const duration=pop?.1:.06
+   const start=Math.round(delay*rate)
+   for(let i=0;i<duration*rate;i++){
+    const t=i/rate,u=t/duration
+    const envelope=Math.sin(Math.PI*u)*Math.exp(-5*u)
+    data[start+i]+=(pop?.23:.075)*envelope*Math.sin(tau*hz*t*(1+.65*u))
+   }
+  })
+  wetSamples.set(pop,buffer)
+ }
+ const source=audio.createBufferSource()
+ source.buffer=wetSamples.get(pop)
+ source.playbackRate.value=.94+Math.random()*.12
+ source.connect(audio.destination)
+ source.start()
+}
+function targetingSound(){
+ // Three accelerating sonar pings, then a distinct two-tone lock at launch.
+ sound(690,850,.095,.065)
+ sound(870,1030,.095,.065,.19)
+ sound(1050,1210,.095,.065,.33)
+}
+function lockSound(){
+ sound(1480,1480,.085,.09)
+ sound(1480,1480,.18,.09,.105)
+ sound(740,185,.26,.08,.105)
+}
 muteButton.onclick=()=>{
  muted=!muted;showSound()
  try{localStorage.eyeMuted=muted}catch{}
@@ -150,7 +198,7 @@ function targetPlayer(row){
   row.v*=.22
   row.phase='aim'
   row.until=time+1.05
-  sound(320,650,.13)
+  targetingSound()
  }else if(row.phase==='aim'&&time>=row.until){
   // Commit to one pass so the player can dodge after lock-on.
   const dx=x-row.x,dy=y-row.y
@@ -162,7 +210,7 @@ function targetPlayer(row){
   row.v=row.cruise
   row.ad=row.originalAd
   row.target=false
-  sound(800,220,.18)
+  lockSound()
  }
 }
 // Keep the collectible and layout coordinates on the lane. The flying
@@ -255,7 +303,7 @@ function lose(ad,buried=false){
  try{localStorage.eyeBest=high}catch{}
  if(ad){sound(350,80,.36);state='over';panel('SPONSORED • SCORE '+score,ad[2]+' '+ad[0],ad[4],'Escape & retry');return}
  state='burst';burst=time;hop=null
- sound(600,45,.19,.13);sound(220,55,.26,.09,.065)
+ wetSound(true)
  particles=Array.from({length:38},(_,i)=>({vx:Math.random()*540-270,vy:Math.random()*560-390,r:3+Math.random()*11,color:['white','#ff3860','#df1747','#56dce9'][i%4]}))
  setTimeout(()=>{state='over';panel('SCORE '+score+'   /   BEST '+high,buried?'Lost in the feed.':'Eye popped! ',taken+' pieces of content consumed.','Play again')},720)
 }
@@ -267,7 +315,7 @@ function destination(dx,dy){
 }
 function move(dx,dy){
  const next=destination(dx,dy)
- if(next){state='playing';hop=next;sound(230,520,.115)}
+ if(next){state='playing';hop=next;sound(230,520,.1,.025)}
 }
 function pointer(e){
  let r=canvas.getBoundingClientRect()
@@ -437,7 +485,7 @@ function frame(now){
  if(hop){
  let f=Math.min(1,(time-hop.t)/.165)
  x=hop.x+(hop.X-hop.x)*f;y=hop.y+(hop.Y-hop.y)*f
- if(f===1){landed=time;hop=null;let d=(y-150)/100;if(d>deep){deep=d;score+=10;hud()}}
+ if(f===1){landed=time;wetSound();hop=null;let d=(y-150)/100;if(d>deep){deep=d;score+=10;hud()}}
  }
  if(state==='playing')updatePowers()
  const trafficDt=active.has('slow')?dt*.4:dt
