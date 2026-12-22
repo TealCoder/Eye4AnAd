@@ -60,13 +60,13 @@ function proximity(row){
  const dx=Math.sign(row.x-x)*Math.max(0,Math.abs(row.x-x)-row.w/2)
  const dy=Math.sign(row.y-y)*Math.max(0,Math.abs(row.y-y)-38*(row.scale??1))
  const distance=Math.hypot(dx,dy)
- return {distance,angle:Math.atan2(dy,dx),depth:radius-distance,approaching:dx*row.v<0}
+ return {distance,angle:Math.atan2(dy,dx),depth:radius-distance,approaching:dx*row.v+dy*(row.vy||0)<0}
 }
 function checkTraffic(){
  const previous=contact
  contact=threat=null
- for(const row of rows){
-  if(row.scale===0)continue
+ for(const row of [...rows,...flights]){
+  if(row.phase==="away"||row.scale===0)continue
   const hit=proximity(row)
   if(hit.depth>tolerance)return lose()
   if(hit.depth>0&&(!contact||hit.depth>contact.depth))contact=hit
@@ -118,9 +118,61 @@ function hud(){
  $('#best').textContent=String(high).padStart(4,'0')
  $('#count').textContent=taken
 }
+// Only the latest pickup in this run influences the next campaign.
+const campaigns=[
+ ['Tool Club','Rent a hammer by the swing. Nails sold separately.'],
+ ['Meme Vault','We saw you laugh. Subscribe to unlock the punchline.'],
+ ['Fact Plus','You read the article. Now pay to see the sources.'],
+ ['Photo Cloud','Your photos deserve unlimited storage. Limit 3 photos.'],
+ ['Soup Box','We know you cook. Try our monthly box of hot water.'],
+ ['Answer Pro','You got one answer for free. Your next question costs $9.99.'],
+ ['Five Stars','Loved that unbiased review? Buy a few for yourself.']
+]
+let lastItem,targets,flights
+function targetPlayer(row){
+ if(!row.target)return
+ if(!row.phase){
+  if(Math.abs(row.y-y)>310||row.x<55||row.x>645)return
+  const campaign=campaigns[contentTypes.indexOf(lastItem)]
+  const [name,copy]=campaign??['Eye Spy','You skipped the articles. We noticed.']
+  const pitch=['JUST FOR YOU','WE SAW THAT','WE KNOW YOUR TYPE'][Math.min(targets++,2)]
+  row.originalAd=row.ad
+  row.ad=[name,pitch,lastItem?.icon??'👁️','#ff8898',copy]
+  row.cruise=row.v
+  row.v*=.22
+  row.phase='aim'
+  row.until=time+1.05
+  sound(320,650,.13)
+ }else if(row.phase==='aim'&&time>=row.until){
+  // Commit to one pass so the player can dodge after lock-on.
+  const dx=x-row.x,dy=y-row.y
+  const distance=Math.hypot(dx,dy)||1
+  const speed=Math.min(325,Math.abs(row.cruise)*1.65)
+  flights.push({lane:row,phase:'chase',x:row.x,y:row.y,w:row.w,ad:row.ad,
+   v:speed*dx/distance,vy:speed*dy/distance})
+  row.phase='away'
+  row.v=row.cruise
+  row.ad=row.originalAd
+  row.target=false
+  sound(800,220,.18)
+ }
+}
+// Keep the collectible and layout coordinates on the lane. The flying
+// banner follows a fixed vector through the feed, independent of shifts.
+function advanceFlights(dt){
+ flights=flights.filter(f=>{
+  f.x+=dt*f.v
+  f.y+=dt*f.vy
+  if(f.x>=-f.w/2-6&&f.x<=706+f.w/2&&f.y-scroll>=-46&&f.y-scroll<=846)return true
+  const row=f.lane
+  row.phase='spent'
+  row.x=row.v>0?-row.w/2:700+row.w/2
+  return false
+ })
+}
 let shift, nextShift
 function reset(){
- shift=null;nextShift=8
+ shift=null;nextShift=8;lastItem=null;targets=0;flights=[]
  contact=threat=null;tears=[];landed=-1;gaze=1.5
  state='ready';x=350;y=150;scroll=score=taken=deep=0;rows=[];hop=aim=bonus=null;hud()
 }
@@ -164,7 +216,7 @@ function direction([a,b]){
  return [Math.round(Math.cos(angle)),Math.round(Math.sin(angle))]
 }
 function clickedAd([a,b]){
- return rows.find(row=>Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
+ return [...flights,...rows].find(row=>row.phase!=="away"&&Math.abs(row.y-scroll-b)<39*(row.scale??1)&&Math.abs(row.x-a)<row.w/2)
 }
 function preview(){
  if(!aim||clickedAd(aim))return
@@ -210,14 +262,30 @@ function drawRow(row){
  label('+'+item.points,0,27,22,'white')
  c.restore()
  }
+ if(row.phase!=='away')drawBanner(row)
+ }
+}
+function drawBanner(row){
+ const {x:a,w,ad,v}=row,b=row.y-scroll
  let l=a-w/2
+ const aiming=row.phase==='aim', chasing=row.phase==='chase'
+ if(aiming||chasing){
+  const pulse=aiming&&Math.sin(time*14)>0?'#ffda49':'#ff365d'
+  box(l-5,b-44,w+10,87,14,pulse)
+ }
  box(l+3,b-35,w,76,10,ink)
  box(l,b-39,w,76,10,ad[3])
  label(ad[2],l+37,b,44)
  label(ad[0],a+24,b-10,Math.min(27,(w-96)/ad[0].length*1.62))
- label(ad[1],a+24,b+16,13)
+ if(aiming||chasing){
+  const dir=aiming?x-a:v
+  const vertical=aiming?y-row.y:row.vy
+  const arrow=['→','↘','↓','↙','←','↖','↑','↗'][(Math.round(Math.atan2(vertical,dir)*4/Math.PI)+8)%8]
+  const status=aiming?'TARGETING '+Math.max(0,row.until-time).toFixed(1)+'s':'LOCKED ON'
+  box(a-57,b+4,162,24,6,ink,0)
+  label(arrow+' '+status+' '+arrow,a+24,b+16,14,'#ffdf52')
+ }else label(ad[1],a+24,b+16,13)
  box(l+w-31,b-38,30,20,5,ink,0);label('AD',l+w-16,b-27,12,'white')
- }
 }
 // Insert a banner at a grid boundary. The feed moves, but the eye and
 // its intended landing tile stay put, even during a hop.
@@ -263,8 +331,8 @@ function frame(now){
  const ease=Math.min(1,Math.max(0,(9-n)/4))
  const item=contentTypes[Math.floor(n/3)%contentTypes.length]
  const startX=[140,80,625,530,180,60,460,130][n]??Math.random()*700
- rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,item,paperX,ad:ads[n%ads.length],
- w:220+n%3*55-20*ease,v:(1-.20*ease)*(n!==1&&n%2?1:-1)*(95+n*37%110+Math.min(70,n))})
+ rows.push({n,y:(rows.at(-1)?.y??-50)+100,x:startX,target:n>=14&&(n-14)%6===0,item,paperX,ad:ads[n%ads.length],
+ w:220+n%3*55-20*ease,v:(1-.20*ease)*(n===2||(n!==1&&n%2)?1:-1)*(95+n*37%110+Math.min(70,n))})
  }
  if(state==='playing')updateShift()
  if(hop){
@@ -274,14 +342,20 @@ function frame(now){
  }
  for(let r of rows){
  if(r.ad&&state==='playing'){
+ targetPlayer(r)
+ if(r.phase==='away')continue
  r.x+=dt*r.v
+ if(r.phase==='spent'){
+  if(r.v>0&&r.x>=700-r.w/2||r.v<0&&r.x<=r.w/2)r.v*=-1
+  continue
+ }
  if(r.x>700+r.w/2)r.x=-r.w/2
  if(r.x< -r.w/2)r.x=700+r.w/2
  }
  }
- if(state==='playing')checkTraffic()
+ if(state==='playing'){advanceFlights(dt);checkTraffic()}
  for(let r of rows){
- if(state==='playing'&&!hop&&r.paperX===x&&r.y===y){sound(660,880,.12);sound(990,1320,.18,.04,.075);r.paperX=null;taken++;score+=r.item.points;bonus={x,y,t:time,item:r.item};hud()}
+ if(state==='playing'&&!hop&&r.paperX===x&&r.y===y){sound(660,880,.12);sound(990,1320,.18,.04,.075);lastItem=r.item;r.paperX=null;taken++;score+=r.item.points;bonus={x,y,t:time,item:r.item};hud()}
  }
  if(state==='playing'&&y-scroll<24)lose(null,true)
  box(0,0,700,800,0,'#e4f6ee',0)
@@ -300,6 +374,7 @@ function frame(now){
  c.restore()
  }
  drawWarning()
+ for(const flight of flights)drawBanner(flight)
  preview()
  let b=y-scroll
  if(state==='burst'||state==='over'){
